@@ -66,8 +66,12 @@ WASH_UL = 200
 SOURCE_RESERVE_UL = 2000
 
 # Each entry is (dispense midpoint Y, front-wall touch Y) from that well's
-# programmed center. Only A5 has been sighted and tested with water.
-TOUCH_OFF_Y_MM = {"A5": (-2.05, -9.575)}
+# programmed center. A1–A4 were checked on December 4, A5 on December 3.
+TOUCH_OFF_Y_MM = {
+    "A1": (-2.5, -10.275), "A2": (-2.5, -10.275),
+    "A3": (-2.5, -10.275), "A4": (-2.5, -10.275),
+    "A5": (-2.05, -9.575),
+}
 
 
 def add_parameters(parameters):
@@ -88,7 +92,12 @@ def add_parameters(parameters):
     parameters.add_float(
         variable_name="pickup_y_mm", display_name="A1 front-back position",
         description="Distance from A1 center, positive toward the rear of the robot.",
-        default=0.0, minimum=-6.0, maximum=6.0, unit="mm",
+        default=4.1, minimum=-6.0, maximum=6.0, unit="mm",
+    )
+    parameters.add_float(
+        variable_name="pickup_height_mm", display_name="A1 pickup above floor",
+        description="Fraction draws only. Dry-check the tip clearance at the selected height.",
+        default=1.2, minimum=1.2, maximum=2.0, unit="mm",
     )
     parameters.add_bool(
         variable_name="final_drain_only",
@@ -257,14 +266,7 @@ def touch_front_wall(protocol, p300, well, center_y, wall_y):
 
 
 def dispense_to_plate(protocol, p300, volume, well):
-    offsets = TOUCH_OFF_Y_MM.get(well.well_name)
-    if offsets is None:
-        # Existing fraction rehearsal settings for wells without a sighted wall.
-        p300.flow_rate.blow_out = 30
-        dispense_and_blow_out(p300, volume, well.top(z=2), rate=0.25, blowouts=3)
-        return
-
-    center_y, wall_y = offsets
+    center_y, wall_y = TOUCH_OFF_Y_MM[well.well_name]
     center = Point(y=center_y)
     p300.move_to(well.top(z=10).move(center), speed=25)
     p300.flow_rate.blow_out = 92.86
@@ -322,13 +324,14 @@ def practice_fractions(protocol, shaker, p300, tips, plate, reservoir, mode, pic
     protocol.pause("Confirm nozzle centered over the selected fresh tip in bay 8.")
     side = Point(x=pickup_x, y=pickup_y)
     sample = plate["A1"]
-    add = sample.top(z=2)
-    draw = sample.bottom(z=0.8).move(side)
+    center = Point(y=TOUCH_OFF_Y_MM["A1"][0])
+    add = sample.top(z=2).move(center)
+    draw = sample.bottom(z=protocol.params.pickup_height_mm).move(side)
     destinations = [("PRE", "A2"), ("HOT-1", "A3"), ("HOT-2", "A4")]
     if dry:
         p300.pick_up_tip()
         for target, instruction in [
-            (sample.top(z=10), "Confirm the tip is centered above A1."),
+            (sample.top(z=10).move(center), "Confirm the tip is centered above A1."),
             (add, "Check the center dispense position clears the dummy."),
             (sample.top(z=10).move(side), "Confirm the side pickup path clears the dummy and wall."),
             (sample.bottom(z=2).move(side), "Confirm the straight tip clears the dummy and floor."),
@@ -338,23 +341,25 @@ def practice_fractions(protocol, shaker, p300, tips, plate, reservoir, mode, pic
             protocol.pause(instruction)
         p300.move_to(sample.top(z=10).move(side), speed=8)
         for label, name in destinations:
-            p300.move_to(plate[name].top(z=10), speed=30)
+            midpoint = Point(y=TOUCH_OFF_Y_MM[name][0])
+            p300.move_to(plate[name].top(z=10).move(midpoint), speed=30)
             protocol.pause(f"Confirm the tip is above {name} for {label}.")
-            p300.move_to(plate[name].top(z=2), speed=5)
+            p300.move_to(plate[name].top(z=2).move(midpoint), speed=5)
             protocol.pause(f"Confirm the dispense point clears the rim of {name}.")
         p300.drop_tip()
         return
 
     protocol.pause("Proceed only after the separate dry run passed at these positions. "
-                   "Confirm dry starting wells and six fresh tips starting at D1.")
+                   "Confirm dry wells, seven fresh tips from D1 through B2, and at least 2.65 mL in bay 3 A1.")
     for index, (label, name) in enumerate(destinations):
         confirm_shaker_idle(shaker)
-        # Retain a nominal 50 uL in A1 between collections.
-        refill = 200 if index == 0 else 150
-        p300.pick_up_tip()
-        p300.aspirate(refill, reservoir["A1"].bottom(z=2), rate=0.3)
-        dispense_to_plate(protocol, p300, refill, sample)
-        p300.drop_tip()
+        # Start each draw with 350 uL. Use a fresh tip after every wall touch.
+        fill_volumes = (175, 175) if index == 0 else (150,)
+        for volume in fill_volumes:
+            p300.pick_up_tip()
+            p300.aspirate(volume, reservoir["A1"].bottom(z=2), rate=0.3)
+            dispense_to_plate(protocol, p300, volume, sample)
+            p300.drop_tip()
         if mode == "water_shake" and index > 0:
             try:
                 shaker.set_and_wait_for_shake_speed(200)
@@ -370,8 +375,19 @@ def practice_fractions(protocol, shaker, p300, tips, plate, reservoir, mode, pic
         )
         p300.pick_up_tip()
         p300.move_to(sample.top(z=10).move(side), speed=30)
-        p300.move_to(draw, speed=5, force_direct=True)
+        p300.move_to(sample.bottom(z=2).move(side), speed=3, force_direct=True)
+        p300.move_to(draw, speed=0.5, force_direct=True)
+        protocol.pause(
+            f"Before withdrawing {label} from A1 into {name}, confirm the chip edges are "
+            "parallel to the deck, the tip is straight and clear of the chip and floor, "
+            "and the tip opening is under water. Resume only on Will's confirmation."
+        )
+        # 0.2 × the P300 GEN2 default of 92.86 uL/s matches the H2 trial.
         p300.aspirate(150, draw, rate=0.2)
+        protocol.pause(
+            f"Inspect the {label} fill before lifting. Confirm the opening is submerged "
+            "and the water column has finished rising without visible air."
+        )
         p300.move_to(sample.top(z=10).move(side), speed=8, force_direct=True)
         dispense_to_plate(protocol, p300, 150, plate[name])
         p300.drop_tip()

@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import unittest
 
+from opentrons.protocols.execution.errors import ExceptionInProtocolError
 from opentrons.simulate import simulate
 
 
@@ -99,12 +100,72 @@ class TestProtocol(unittest.TestCase):
         self.assertTrue(text[-1].startswith("Dropping tip"))
 
     def test_shaken_fraction_rehearsal(self):
-        commands = simulate_settings(**BENCH, practice="water_shake", span_x_mm=96, pickup_y_mm=5.1)
-        for prefix, expected in [("Picking up tip", 6), ("Blowing out", 18),
-                                 ("Setting Heater-Shaker to Shake at 200 RPM", 2),
-                                 ("Deactivating Shaker", 2),
+        steps = simulate_commands(**BENCH, practice="water_shake", span_x_mm=96)
+        commands = [c["text"] for c in steps]
+        self.assertEqual([s for s in commands if s.startswith("Picking up tip")],
+                         [f"Picking up tip from {tip} of {TIPS}"
+                          for tip in ("D1", "E1", "F1", "G1", "H1", "A2", "B2")])
+        for prefix, expected in [("Setting Heater-Shaker to Shake at 200 RPM", 2),
+                                 ("Deactivating Shaker", 2), ("Blowing out", 21),
                                  ("Pausing robot operation: Before collecting", 3)]:
             self.assertEqual(sum(c.startswith(prefix) for c in commands), expected)
-        collections = [c.split(" of ")[0] for c in commands if c.startswith("Dispensing 150.0")]
-        self.assertEqual(collections, [f"Dispensing 150.0 uL into {well}"
-                                       for well in ("A2", "A1", "A3", "A1", "A4")])
+        expected = []
+        for index, well in enumerate(("A2", "A3", "A4")):
+            for volume in ((175, 175) if index == 0 else (150,)):
+                expected.extend([f"Aspirating {volume}.0 uL from {WATER}",
+                                 f"Dispensing {volume}.0 uL into {PLATE_A1}"])
+            destination = PLATE_A1.replace("A1 of", f"{well} of")
+            expected.extend([f"Aspirating 150.0 uL from {PLATE_A1}",
+                             f"Dispensing 150.0 uL into {destination}"])
+        self.check_liquids(commands, expected)
+        for i, line in enumerate(commands):
+            if not line.startswith("Dispensing"):
+                continue
+            position = steps[i]["location"]
+            rim = position.labware.as_well().top().point
+            self.assertAlmostEqual(position.point.y - rim.y, -2.5)
+            self.assertAlmostEqual(position.point.z - rim.z, 2)
+            drop = next(j for j in range(i + 1, len(steps)) if commands[j].startswith("Dropping"))
+            dispensed = steps[i + 1:drop]
+            blows = [c for c in dispensed if c["text"].startswith("Blowing out")]
+            self.assertEqual(len(blows), 3)
+            self.assertTrue(all(c["instrument"].flow_rate.blow_out == 92.86 for c in blows))
+            moves = [c["location"].point for c in dispensed if c["text"].startswith("Moving")]
+            self.assertIn((0.0, -10.275, -1.0), [(round(point.x - rim.x, 3),
+                                                  round(point.y - rim.y, 3),
+                                                  round(point.z - rim.z, 3)) for point in moves])
+
+    def test_fraction_draws_at_validated_location(self):
+        for mode in ("water", "water_shake"):
+            with self.subTest(mode=mode):
+                steps = simulate_commands(**BENCH, practice=mode, span_x_mm=96)
+                draws = [i for i, step in enumerate(steps)
+                         if step["text"].startswith("Aspirating 150.0 uL from " + PLATE_A1)]
+                self.assertEqual(len(draws), 3)
+                for i, label in zip(draws, ("PRE", "HOT-1", "HOT-2")):
+                    self.assertIn("Before withdrawing " + label, steps[i - 1]["userMessage"])
+                    self.assertIn("parallel to the deck", steps[i - 1]["userMessage"])
+                    position = steps[i]["location"]
+                    floor = position.labware.as_well().bottom().point
+                    self.assertEqual(steps[i - 2]["location"].point, position.point)
+                    self.assertAlmostEqual(steps[i - 3]["location"].point.z - floor.z, 2.0)
+                    self.assertAlmostEqual(position.point.x - floor.x, 0.0)
+                    self.assertAlmostEqual(position.point.y - floor.y, 4.1)
+                    self.assertAlmostEqual(position.point.z - floor.z, 1.2)
+                    self.assertTrue(steps[i]["text"].endswith(" at 18.572 uL/sec"))
+                    self.assertIn("userMessage", steps[i + 1], "Pause to inspect before lifting")
+                    self.assertGreater(steps[i + 2]["location"].point.z, position.point.z)
+
+    def test_fraction_draw_height_lower_limit(self):
+        with self.assertRaisesRegex(ExceptionInProtocolError, "between 1.2 and"):
+            simulate_commands(**BENCH, practice="water", span_x_mm=96, pickup_height_mm=1.1)
+
+    def test_dry_check_uses_selected_draw_height(self):
+        for settings, height in (({}, 1.2), ({"pickup_height_mm": 1.5}, 1.5)):
+            with self.subTest(height=height):
+                steps = simulate_commands(**BENCH, practice="dry", span_x_mm=96, **settings)
+                a1 = [c["location"] for c in steps if c["text"].startswith("Moving to " + PLATE_A1)]
+                draws = [pos.point - pos.labware.as_well().bottom().point for pos in a1]
+                self.assertIn((0.0, 4.1, height), [(round(p.x, 3), round(p.y, 3), round(p.z, 3))
+                                                  for p in draws])
+                self.check_liquids([s["text"] for s in steps], [])
