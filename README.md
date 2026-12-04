@@ -14,6 +14,12 @@ Each file runs independently. Tip positions are fixed for the recorded runs. The
 
 The [real-chip procedure](https://github.com/livingcodeslab/dnagsyn/blob/main/protocols/2026-12-02-fluorescence-and-hot-wash-recovery.md) includes the heated dummy rehearsal still required for off-plate fraction collection.
 
+## Heating and cooling checkout
+
+The [standalone temperature protocol](rehearsals/module_temperature_check.py) exercises one module per run without transferring liquid. Select bay 9 to heat, actively cool to a lower setpoint and deactivate. Select bay 10 to heat, deactivate the heater and let the block cool passively. The bay 9 cooling parameter has no effect on bay 10. The default heat target is 37 °C and the bay 9 cooling endpoint is 20 °C. For a 95 °C dummy rehearsal, select that heat target explicitly and use heat-rated labware. These are block endpoints. Measure the liquid independently when its temperature matters. If a run is canceled, check the module state in the Opentrons App and deactivate any remaining target. [Opentrons temperature controls](https://docs.opentrons.com/python-api/modules/temperature-module/)
+
+This standalone checkout has been simulated. The December 4 bay 9 refill above used heating and deactivation only.
+
 ## Deck setup
 
 | Bay | Item | Setup |
