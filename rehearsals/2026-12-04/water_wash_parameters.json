@@ -1,0 +1,13 @@
+{
+  "practice": "water_shake",
+  "placement": "shaker",
+  "pickup_x_mm": 0.0,
+  "pickup_y_mm": 4.1,
+  "span_x_mm": 96.0,
+  "depth_mm": 17.5,
+  "stack_rim_mm": 26.0,
+  "whole_plate": false,
+  "final_drain_only": false,
+  "a1_tip_used": false,
+  "pickup_height_mm": 1.2
+}

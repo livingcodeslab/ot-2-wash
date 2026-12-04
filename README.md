@@ -2,6 +2,18 @@
 
 Use a right-mounted P300 Single-Channel GEN2 with 200 µL filter tips to rinse a well, rehearse a room-temperature wash with shaking, or repeat the A5 droplet check. The protocol runs on the OT-2 using Opentrons Python API 2.19. The lab's separate [heater-shaker controller](https://github.com/livingcodeslab/ot-2-shake) handles standalone USB module operation.
 
+## December 4 dummy-chip runs
+
+| Runnable protocol | Tested arrangement |
+|---|---|
+| [Room-temperature water wash](rehearsals/2026-12-04/water_wash.py) · [Run parameters](rehearsals/2026-12-04/water_wash_parameters.json) | Seven tips A3–G3. Bay 3 water to bay 10 A1, 350 µL total. Three 150 µL collections into plate A2–A4, with two 30-second shakes at 200 rpm and a visual pause after each shake. Use the linked parameter values when importing. |
+| [Heated-source refill](rehearsals/2026-12-04/heated_source_refill.py) | H3 tip. Bay 9 A1 held 1 mL PBS. Two cool tube-clearance checks, then a 95 °C block setpoint and one 150 µL transfer to the center of bay 10 A1. Bay 10 heater off. |
+| [Room-temperature tube-rack refill](rehearsals/2026-12-04/tube_rack_refill.py) | B4 tip. Visually check nozzle alignment over B4 and tip attachment over the rack, then inspect the approach and pickup depth in bay 5 A1. Transfer 150 µL of the 1 mL PBS fill to bay 10 A1. Both heaters off. |
+
+Each file runs independently. Tip positions are fixed for the recorded runs. The water and heated-source runs used an external +8 mm Y rack offset. A subsequent A4 pickup missed with that offset. B4 succeeded at nominal coordinates after visual alignment. Check the actual rack position and use a fresh tip before each repeat. A successful pickup command alone cannot establish that the tip is attached. The tube scripts model the Fisherbrand 05-408-129 using the NEST 1.5 mL snap-cap definition. Both pause for a clearance check at 10 mm above the modeled tube floor with a 1 mL PBS fill. The bay 5 check demonstrated aspiration from A1. Delivery into empty fraction tubes in A1–A3 still needs rehearsal. The heated-source script waits for the block setpoint. Measure PBS temperature separately for a temperature-dependent experiment.
+
+The [real-chip procedure](https://github.com/livingcodeslab/dnagsyn/blob/main/protocols/2026-12-02-fluorescence-and-hot-wash-recovery.md) includes the heated dummy rehearsal still required for off-plate fraction collection.
+
 ## Deck setup
 
 | Bay | Item | Setup |
